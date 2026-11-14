@@ -54,7 +54,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 HERE = Path(__file__).resolve().parent
 DEV_DIR = "/data/local/tmp/uiprobe"
 RECORD_LIMIT_S = 180          # screenrecord's documented maximum
@@ -621,7 +621,10 @@ def check_watch(need, scn: dict, step: dict, ms: float) -> None:
 
 
 SCOPE_KEYS = ("control", "may_change", "came_back_ms_min", "move_px_min", "join_level")
-CONTROL_AREA_MAX = 0.25       # a control's box found in a tree is at most this share of the app's area
+CONTROL_AREA_MAX = 0.25       # a control's box found on the screen (a window tree, a rehearsal's match) is at
+                              # most this share of the app's area; a declared box is taken at any size
+CONTROL_AREA_SLACK = 0.005    # the gate's note on a large box: a run records its box in whole pixels, so a
+                              # declared quarter may read a little over
 
 
 def check_scope(need, scope, where: str) -> None:
@@ -3394,6 +3397,9 @@ BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 
 
 CONTROL_TOO_LARGE = ("the clickable element is larger than a quarter of the app's area: declare 'scope.control'")
+REHEARSAL_TOO_LARGE = ("the element the rehearsal matched is larger than a quarter of the app's area: declare "
+                       "'scope.control'")
+BOX_NO_SIZE = "it is less than a pixel wide or high in the recording: declare a 'scope.control' that has a size"
 
 
 def clickable_box(xml_text: str | None, bounds, area_max: float, find: dict | None = None) -> tuple[list[int] | None, str]:
@@ -3470,6 +3476,10 @@ NOT_AT_REST_REMEDY = "declare it in scope.may_change, or put a rest before this 
 def run_outside(out: Path, sid: str, scope: dict, video: Path, size, before, frames, box, source, rows,
                 prior: list[int] | None = None) -> dict:
     v = _ui_video()
+    if not (int(box[2]) > int(box[0]) and int(box[3]) > int(box[1])):
+        # Nothing can be judged against a box with no pixel in it, and the sheet cannot draw one (a rehearsal's
+        # match of no size, a declared box under a pixel): drawing it raised an error that nothing caught.
+        return {"unknown": f"the control's box is unknown: {BOX_NO_SIZE}", "box_source": source}
     allowed, screen, move_px, came_back = scope_geometry(scope, size[0], rows)
     try:
         res = v.outside_check(video, size, before, frames, box, allowed, screen, rows, move_px, came_back,
@@ -3556,7 +3566,7 @@ def outside_android(out: Path, scn: dict, result: dict, steps_out: list, facts: 
 def outside_sim(out: Path, step: dict, rec: dict, mp4: Path) -> dict:
     """The outside check for a step with `scope` on the iOS Simulator: the step's own recording, whose
     first frame is the screen before the input; the control is the declared box or the rehearsal
-    match's frame."""
+    match's frame, that frame only up to CONTROL_AREA_MAX of the app's area."""
     v = _ui_video()
     scope = step["scope"]
     if not mp4.exists() or not (rec.get("recording") or {}) or (rec.get("recording") or {}).get("error"):
@@ -3581,6 +3591,12 @@ def outside_sim(out: Path, step: dict, rec: dict, mp4: Path) -> dict:
         k = width / screen[0]
         box = [frame[0] * k, frame[1] * k, (frame[0] + frame[2]) * k, (frame[1] + frame[3]) * k]
         source = "the rehearsal's match"
+        # The cap a box found on Android has: no change inside a control's box is judged, so a large
+        # element found on the screen is not taken for the control (a declared box is, at any size).
+        wide, high = box[2] - box[0], box[3] - box[1]
+        if wide > 0 and high > 0 and wide * high > CONTROL_AREA_MAX * width * (rows[1] - rows[0]):
+            return {"unknown": f"the control's box is unknown: {REHEARSAL_TOO_LARGE}",
+                    "box_source": REHEARSAL_TOO_LARGE}
     if len(frames) < 1:
         return {"unknown": "the step's recording holds no frame", "box_source": source}
     t0 = frames[0]["pts"]
@@ -3595,12 +3611,34 @@ def gate_outside(fail, notes: list, sid: str, step: dict, s: dict) -> None:
         return
     o = s.get("outside")
     if o is None:
-        fail("outside", sid, "the run holds no outside check for this step (an analysis from before 0.10.0, or one "
-             "made with another scenario): run `ui-probe analyze`")
+        fail("outside", sid, "the run holds no outside check for this step (an analysis from before 0.10.0, one "
+             "made with another scenario, or a run whose recording is missing or could not be used): run "
+             "`ui-probe analyze`, and look at the run's recording if that changes nothing")
         return
     if o.get("unknown"):
         fail("outside", sid, f"unknown: {o['unknown']}")
         return
+    # No change inside a control's box is judged. A box found on the screen is capped when its run is
+    # analysed; a declared one is not, and neither was a rehearsal's before 0.11.1: say so when the box
+    # the run used is large (the scenario's own, for a record that holds none). With the whole screen
+    # allowed nothing is judged at all, and there is nothing to add.
+    used = o.get("box") or step["scope"].get("control")
+    number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool)       # noqa: E731
+    if (isinstance(used, list) and len(used) == 4 and all(number(n) for n in used)
+            and (o.get("control") or {}).get("judged") is not False):
+        x0, y0, x1, y1 = (min(1.0, max(0.0, float(n))) for n in used)              # its part inside the app's area
+        share = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+        if share > CONTROL_AREA_MAX + CONTROL_AREA_SLACK:
+            source = o.get("box_source")
+            # Only the simulator ever took a found box this large (before 0.11.1): analysing again caps it.
+            again = ("; a version before 0.11.1 analysed this run: run `ui-probe analyze` on it again"
+                     if source == "the rehearsal's match" else "")
+            # Rounded up to a tenth, so the share said is never the threshold itself.
+            shown = max(math.ceil(round(share * 1000, 6)) / 10,
+                        round((CONTROL_AREA_MAX + CONTROL_AREA_SLACK) * 100 + 0.1, 1))
+            notes.append(f"{sid}: the control's box ({source or 'source not recorded'}) covers "
+                         f"{shown:g} % of the app's area (a box found on the screen may cover "
+                         f"{CONTROL_AREA_MAX * 100:g} % at most): no change inside it is judged{again}")
     look = f" (sheets/outside-{sid}.png)" if o.get("strip") else ""
     if o["fails"]["moved"]:
         c = o["control"]

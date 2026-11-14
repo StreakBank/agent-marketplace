@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.1 (2026-11-14)
+
+- ui-probe 0.11.1: the skill says how to use the step key `scope` (the check `outside`) and
+  `ui-probe phone record`, which it named nowhere; a test file seals that text with a digest and
+  tests the code behind much of it. On the iOS Simulator a control's box found on the screen over
+  a quarter of the app's area makes the outside check unknown, as on Android, and the gate notes
+  a control's box over 25.5 % of it. See `plugins/ui-probe/CHANGELOG.md`.
+
 ## 0.16.0 (2026-11-13)
 
 - ui-probe 0.11.0: `ui-probe phone list` and `phone record`, the recorder of a cabled iPhone's

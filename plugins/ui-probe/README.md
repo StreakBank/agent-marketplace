@@ -508,7 +508,7 @@ exits 1 on a violation.
 | Expectations | a step's `expect` is not met, or cannot be checked (no aligned recording for a signature, a section the app never emitted, a trace that lost data) |
 | Missing step, scenario | a step of the scenario has no record in the run, or its kind differs |
 | Analysis | a capture has no `run.json`, or one older than the capture: run `ui-probe analyze` |
-| Outside (`outside`) | a step with `scope` changed something outside its control that it does not allow (one line per rule broken: the control moved, a change is still there at the step's end, a band slid, a change came back after lasting long enough to be seen), or the check is unknown (no box for the control, a recording that cannot be placed around the input) |
+| Outside (`outside`) | a step with `scope` changed something outside its control that it does not allow (one line per rule broken: the control moved, a change is still there at the step's end, a band slid, a change came back after lasting long enough to be seen), or the check is unknown (no box for the control, a box found on the screen over a quarter of the app's area, a recording that cannot be placed around the input), or the run holds no outside check for the step |
 | Region at rest (`rest-region`) | a region of a rest's `allow.regions` changed in more recorded frames than its `changed_frames_max`, or the run holds no usable report of the step's regions (see "Regions that change on their own") |
 
 A clean app's frames at rest are zero; its CPU at rest is not always. On a real app three of 80
@@ -608,10 +608,13 @@ under a button and stays: the at-rest checks do not see them, because they happe
 A tap, url, text or key step can say what it may change:
 
 ```json
-{"id": "flip-reminders", "do": "tap", "find": {"text": "Reminders"},
+{"id": "open-amount", "do": "tap", "find": {"text": "Amount"},
  "scope": {"may_change": [{"region": [0.0, 0.62, 1.0, 1.0], "reason": "the keyboard rises"}],
            "came_back_ms_min": 50, "move_px_min": 8}}
 ```
+
+(An Android example. On the iOS Simulator a measured run never types, and a field that has had
+focus changes the app for the rest of its life.)
 
 - `scope` takes `control` (optional: `[x0, y0, x1, y1]`, fractions of the app's area), `may_change`
   (required, may be empty: a list of `{"region": [x0, y0, x1, y1] or "screen", "reason": "..."}`,
@@ -627,9 +630,19 @@ A tap, url, text or key step can say what it may change:
   the box is unknown ("the clickable element is larger than a quarter of the app's area: declare
   'scope.control'"), since a large card's own press highlight would otherwise be judged against its
   label. With nothing clickable on the way, the matched node is the control. On the iOS Simulator,
-  the frame of the element the rehearsal matched. A tap by position, a url, a text or a key step
-  without `control` has no box. With no box the check is unknown, and unknown fails. `run.json`
-  records the box and where it came from.
+  the frame of the element the rehearsal matched, under the same cap from 0.11.1 ("the element the
+  rehearsal matched is larger than a quarter of the app's area: declare 'scope.control'"); that
+  cap applies when a run is analysed, so a simulator run with `scope` that 0.10.0 or 0.11.0
+  analysed keeps its record until it is analysed again (`ui-probe analyze`, or `ui-probe sheet`,
+  which analyses too). A declared `control` is not capped: it is taken at any size. No change
+  inside a control's box is judged, and the box's content is what the control's move is judged
+  by, so from 0.11.1 the gate adds a note when the box a judged step used covers more than 25.5 %
+  of the app's area (the cap, and half a percent of room because a run records its box in whole
+  pixels), with the box's source; for a box a rehearsal found it says to analyse the run again.
+  A tap by position, a url, a text or a key step without `control` has no box. With no box the
+  check is unknown, and unknown fails; so it is, from 0.11.1, for a box less than a pixel wide or
+  high in the recording, whatever its source (drawing the sheet for one raised an error that
+  nothing caught). `run.json` records the box and where it came from.
 - The screen must be at rest before the input. On Android, when the recording changed outside the
   control's widened box in the 500 ms before the step's start mark (a toast of the step before still
   fading out), the check is unknown, and the message names the place that changed and both
@@ -767,7 +780,9 @@ A tap, url, text or key step can say what it may change:
   the Android emulator's does, meets this rarely. Two changes outside closer
   than the closing (6 px) join, so two pieces of noise next to each other can reach the minimum
   together. On the iOS
-  Simulator the times run from the recording's start, a moment before the input.
+  Simulator the times run from the recording's start, a moment before the input. The simulator's
+  path has run on synthetic frames and stand-ins only, with no live run yet (0.11.1): whether the
+  frame of the element a rehearsal matched is the whole control a person sees is not established.
 
 ## Recording a cabled iPhone: `ui-probe phone`
 
@@ -900,11 +915,16 @@ ui-probe phone record --seconds 120 --out <dir> --go "<the owner's words, or whe
   - any system but macOS is refused.
 - The device is chosen by `ui-probe` from the recorder's offer and handed to the same process by its
   whole id on its stdin; the recorder records exactly that device or nothing.
-- The first live run (macOS 26, an iPhone on a cable, unlocked) listed the phone in 0.8 s and found
-  the handover above; no recording has run yet. Unknown until one does: which port types a phone
-  offers (the first recording writes them into `film.json`), and whether the phone must be
-  unlocked. A phone that offers neither a video nor a muxed port is refused
-  ("the phone offers no picture port").
+- Two live runs on the same Mac and iPhone (macOS 26, on a cable, 2026-11-13). The first, with the
+  phone unlocked, listed it in 0.8 s and recorded nothing: it showed why the handover above is
+  needed. The second, in the one-process form, began recording about 3 s after the command and
+  recorded 19.93 s: the phone offered ports of four media types (`vide`, `soun`, `clcp`, `mobj`),
+  its video port was connected, so the muxed fallback was not used, and the film held one picture
+  track (1206 x 2622, about 60 frames a second) and no sound; whether the phone was unlocked
+  during it was not recorded. Still unknown: whether a locked phone offers its screen, what the
+  muxed fallback records on a phone that offers no video port, and whether a phone stays offered
+  to the one recorder process for the whole 60 s it may wait. A phone that offers neither a video
+  nor a muxed port is refused ("the phone offers no picture port").
 
 ## A film no run made: `ui-probe film`
 

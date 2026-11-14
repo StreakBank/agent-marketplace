@@ -1382,9 +1382,6 @@ class DocsTest(unittest.TestCase):
         self.assertIn("## 0.11.0", (root / "CHANGELOG.md").read_text())
         self.assertIn("### Validation, 0.11.0", (root / "PROVENANCE.md").read_text())
         self.assertIn("ui-probe 0.11.0", (root.parent.parent / "CHANGELOG.md").read_text())
-        # the plugin's own version only; the marketplace's is never pinned here
-        self.assertEqual(u.VERSION, "0.11.0")
-        self.assertEqual(json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"], "0.11.0")
 
 
 if __name__ == "__main__":

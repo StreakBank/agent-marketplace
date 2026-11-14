@@ -1,5 +1,43 @@
 # Changelog — ui-probe
 
+## 0.11.1 (2026-11-14)
+
+The skill says how to use `scope` and `phone record`, and three small changes to the tool that the
+first of five independent reviews of that text led to and the later ones refined.
+
+- The skill named neither what 0.10.0 nor what 0.11.0 added. It now holds a section on the step key
+  `scope` with the gate's check `outside` (what to declare, when the check is unknown, what fails,
+  what each failure usually means, where its limits are) and one on `ui-probe phone record` (one go
+  of the phone's owner for one recording, no `phone list` just before it, how to read `film.json`,
+  a film of a person's own phone read without pictures).
+- `tests/test_docs_0111.py` seals each of those two sections with a digest: an edit to either fails
+  until the digest is renewed, which is to be done only after reading the changed sentence against
+  the code. The file also holds tests of the code behind many of the sentences; what a test
+  establishes is in the test itself, and a sentence a test quotes is not thereby proven.
+- `outside` on the iOS Simulator: a box the rehearsal found that is larger than a quarter of the
+  app's area makes the check unknown ("the element the rehearsal matched is larger than a quarter
+  of the app's area: declare 'scope.control'"), as a box found on Android already did. Up to 0.11.0
+  the simulator took such a box at any size, and no change inside a control's box is judged. The
+  cap applies when a run is analysed: run `ui-probe analyze` again on a simulator run with `scope`
+  that an older version analysed.
+- A control's box less than a pixel wide or high in the recording (a rehearsal's match of no size,
+  a declared box that small) makes the check unknown, on both platforms; up to 0.11.0 drawing the
+  sheet for it raised an error that nothing caught.
+- A declared `scope.control` is still taken at any size. The gate now adds a note when the box a
+  judged step used covers more than 25.5 % of the app's area (the cap, and half a percent of room
+  because a run records its box in whole pixels), with the box's source and the share of the app's
+  area it covers: no change inside it is judged, and its content is what the control's move is
+  judged by. For a box a rehearsal found, the note says to analyse the run again.
+- The failure for a step whose run holds no outside check names a third cause, a run whose
+  recording is missing or could not be used, and says to look at the recording if `ui-probe
+  analyze` changes nothing.
+- README: the example of `scope` is a field whose keyboard rises (it was a switch, which raises
+  none) and is marked as Android's; "Recording a cabled iPhone" no longer says that no recording
+  has run, and says what the one that ran showed and what is still unknown; the simulator's path
+  of `scope` is said to have had no live run.
+- Nothing else changes: a step without `scope` and a run without `phone` are judged as before. The
+  0.11.0 version pins left `tests/test_phone_0110.py`; this release's are in `test_docs_0111.py`.
+
 ## 0.11.0 (2026-11-13)
 
 The recorder of a cabled iPhone's screen.

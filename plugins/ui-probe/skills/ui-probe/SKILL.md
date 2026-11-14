@@ -1,6 +1,6 @@
 ---
 name: ui-probe
-description: Check that a mobile app is smooth and efficient by watching it from outside while a scripted scenario runs. Use when asked whether a screen does work while idle (frames, CPU or network requests at rest), how many requests a step sends, whether a tap flickers, flashes a skeleton or replays an animation, to see frame by frame what a step looked like, to gate a change on those counts, to compare two builds' timings honestly, or to run an app under a slow network. Android over adb, and the iOS Simulator for rests, taps and swipes (lookups and typing there in a rehearsal); needs no changes to the app.
+description: Check that a mobile app is smooth and efficient by watching it from outside while a scripted scenario runs. Use when asked whether a screen does work while idle (frames, CPU or network requests at rest), how many requests a step sends, whether a tap flickers, flashes a skeleton or replays an animation, whether a tap changes or moves anything besides the control it touched, to see frame by frame what a step looked like, to gate a change on those counts, to compare two builds' timings honestly, to run an app under a slow network, or to record the screen of a cabled iPhone on its owner's go and read that film. Android over adb, the iOS Simulator for rests, taps and swipes (lookups and typing there in a rehearsal), and macOS for recording a cabled iPhone; needs no changes to the app.
 allowed-tools:
   - Bash
   - Read
@@ -189,6 +189,99 @@ What the at-rest checks mean when they fail:
 A signature that differs from the approved one is read on the sheet: `TD` where `T` was approved
 means an intermediate state appeared (a skeleton over content that was already there, a flash);
 an extra `E` means the screen left its state and came back (a replayed animation, a flicker).
+
+## A change outside the control
+
+A tap should change the control it touched and what the step is meant to change, and nothing else.
+The at-rest checks do not see a row that blinks beside a flipped switch, or a chip that jumps when
+it is chosen: both happen during the step. Give a tap, url, text or key step a `scope` to have it
+checked (opt-in: a step without it is judged as before; the gate's check is `outside`):
+
+```json
+{"id": "open-amount", "do": "tap", "find": {"text": "Amount"},
+ "scope": {"may_change": [{"region": [0.0, 0.62, 1.0, 1.0], "reason": "the keyboard rises"}]}}
+```
+
+(An Android example. On the iOS Simulator a measured run never types, and a field that has had
+focus changes the app for the rest of its life: read the simulator's rules above before a measured
+run taps one.)
+
+- `may_change` is required and may be empty. Declare what the step is meant to change and nothing
+  more, each region with its reason, as fractions of the app's area. `"screen"` is for a step that
+  leaves the screen: with it nothing of the step is judged, neither the control's move nor any
+  change outside (the step still needs its box, or the check is unknown). Never add or widen a
+  region to make a failure go away: read
+  `sheets/outside-<step>.png` (the frame before the input, the frame with the most change outside,
+  the last frame, the control's box drawn) and decide whether the change is wanted.
+- The control's box comes from the tap's `find` on Android (the smallest clickable element that
+  holds the match, else the match itself) and from the rehearsal's match on the iOS Simulator; a
+  tap by position, a url, a text or a key step needs `scope.control`. No change inside the box,
+  widened by one block (24 px at 1080 px wide), is ever judged, and the box's content is what the
+  control's move is judged by. So declare the control's own box and never a larger one. A declared
+  box is taken at any size; a box found on the screen that is larger than a quarter of the app's
+  area makes the check unknown when the run is analysed. The gate adds a note for a judged box
+  over 25.5 % of the app's area: a large declared one, or one that a version before 0.11.1 found
+  on a simulator run nobody has analysed since.
+- The check is unknown, and unknown fails, when the step has no box, when a found box is over a
+  quarter of the app's area, when (on Android) the screen still changed outside the control and
+  the declared regions in the half second before the step's start, or when the run does not hold
+  what the check needs: a recording that can be read and is aligned with the step, a frame before
+  the input, the size of the system bars, the window tree of the lookup. (An Android run with no
+  usable recording at all holds no outside check: the table's last row.) The message says which:
+  read it before changing the scenario. Put a rest before a step with `scope`.
+- It fails when the control moved (its content is found, well matched, 8 px or more away at
+  1080 px wide and is gone from its old place: the README has the whole rule), when a change
+  outside is still there at the step's end, when a band outside slid, or when a change outside
+  came back after lasting 50 ms or more. Both numbers are defaults: `move_px_min` and
+  `came_back_ms_min` replace them for a step. A change that came back sooner is a note ("below
+  the hand"), and so is a move that holds by every rule except the strength of its match (a
+  correlation from 0.4 up to 0.7): read the notes.
+- It sees only the picture, and a change outside smaller than the film's minimum group is not
+  seen. The README's section on `scope` lists, under "Limits", what it misses or misreads.
+
+| `outside` says | Likely meaning |
+|---|---|
+| the control moved | something above or beside the control changed its size and pushed it (a header that grew by a line), the window moved or shrank for the keyboard, or the control was laid out again |
+| a change outside the control is still there at the step's end | the step changed a place nobody declared: if the change is wanted, declare it with its reason; if not, it is the finding |
+| a band outside the control slid | content beside the control was pushed along: a layout shift |
+| a change outside the control came back | the control's neighbours were redrawn for a moment: they share state with it, or the whole list was built again |
+| unknown | the check could not judge the step, which is a failure and never a pass. The message names the cause: no box, a found box that is too large, a screen not at rest before the input, a recording, system bars or a window tree it could not use |
+| the run holds no outside check for this step | the run was analysed without this step's `scope`, by a version before 0.10.0, or without a usable recording: run `ui-probe analyze` with the scenario, and look at the recording if that changes nothing |
+
+## Recording a cabled iPhone
+
+```sh
+ui-probe doctor --phone
+ui-probe phone record --seconds <n> --out <new-dir> --go "<the owner's words for this recording>" \
+    --build "<repository> <revision> <configuration>"
+ui-probe film <new-dir>/screen.mov --windows <file> --out <run-dir> --no-pictures
+```
+
+`phone record` records the screen of an iPhone on a cable to this Mac into `<new-dir>/screen.mov`
+and writes the record of the recording, `<new-dir>/film.json`, beside it; `ui-probe film` then
+reads the film. The recorder connects only the phone's picture port (its muxed port when it offers
+no video port) and never its audio port, sends the phone no input, installs and launches nothing
+on it, and records at most 300 s. macOS only.
+
+- **Only on the owner's go, and one go for one recording.** `--go` is what the phone's owner said
+  for this recording and `--build` is what the phone holds; both are written to `film.json` before
+  the recording starts. The Mac posts a notice as the recording begins, and when the notice cannot
+  be posted nothing is recorded. A notice that Focus or the notification settings hide is not
+  detected, so never take the notice for the owner's knowledge. The tool cannot tell a true
+  statement from a false one: never write a go the owner did not give, and never use one twice.
+  Whether and when a phone may be filmed at all is for the project's shim to say.
+- Do not run `ui-probe phone list` just before `record`: a phone that one process has seen is
+  offered to the next only after up to about half a minute. `record` finds the phone itself when
+  one is offered; with more than one, name it with `--device <start of its id>`.
+- Read `film.json` afterwards. Only the status `done` is a film that was checked and holds no
+  sound. A phone that offers no video port is recorded from its muxed port, which can carry
+  sound: such a film fails whenever it holds a muxed or an audio track. A film that holds sound,
+  or could not be checked, fails the run and stays on disk, and whoever ran the command deletes
+  it: the tool deletes no film. An output folder that holds anything is refused.
+- A person's own phone shows private content. Read such a film with `--no-pictures`, as above,
+  unless its owner said that pictures may be opened, and keep no frame of it in a repository.
+- The tool prints that the phone's status bar reads 9:41 while the Mac records it: take the clock
+  in a film for the recording's, not for the time of day.
 
 ## Comparing two builds
 
